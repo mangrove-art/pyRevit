@@ -19,13 +19,13 @@ pyRevit's build and release pipeline is split across workflows in [`.github/work
 
 | Workflow | File | What it does |
 |----------|------|--------------|
-| **`pyRevit CI`** | [`ci.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/ci.yml) | Runs `dotnet run -- ci` to build unsigned DLLs, runs `dotnet test` on the build project, uploads `unsigned-bin-<sha>` (Actions artifact for WIP/release), and publishes the same zip to the public **`ci-binaries`** GitHub Release (for `pyrevit clone`). Runs on every push to `develop` / `master` / `v*` tag (with a path filter), on PRs to those branches, and on manual dispatch. Tag pushes also refresh `unsigned-bin-master-latest.zip`. |
+| **`pyRevit CI`** | [`ci.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/ci.yml) | Runs the API-free Python tests, runs `dotnet run -- ci` to build unsigned DLLs, runs the API-free C# tests through `dev/tests/run_tests.py`, uploads `unsigned-bin-<sha>` (Actions artifact for WIP/release), and publishes the same zip to the public **`ci-binaries`** GitHub Release (for `pyrevit clone`). Runs on every push to `develop` / `master` / `release/**` / `v*` tag (with a path filter), on PRs targeting any branch, and on manual dispatch. Tag pushes also refresh `unsigned-bin-master-latest.zip`. |
 | **`pyRevit WIP`** | [`wip.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/wip.yml) | **Reusable workflow** (`workflow_call`) — it has no trigger of its own. The **`wip` job** of `ci.yml` calls it on `develop` pushes to the main repo. It downloads the CI artifacts, runs `dotnet run -- pack sign` under the **`production`** environment, and uploads signed WIP installers. Because it runs as a job, WIP activity appears **inside the `pyRevit CI` run**, not as a separate workflow run. |
 | **`pyRevit Release`** | [`release.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/release.yml) | On `v*` tag pushes, waits for CI, runs `dotnet run -- release pack sign publish` under **`production`**, attaches signed `bin-v{version}.zip` and the [standalone `pyrevit-doctor.exe`](#standalone-pyrevit-doctorexe) to the draft GitHub Release, then notifies linked issues. |
 | **`Update Winget manifests`** | [`winget.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/winget.yml) | After a GitHub release is **published**, runs `dotnet run -- winget` to submit WinGet manifest PRs. Strips `ElevationRequirement: elevationProhibited` from generated user-scope installers before submit (see Troubleshooting). |
 | **`Push Chocolatey packages`** | [`choco.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/choco.yml) | After a GitHub release is **published**, downloads the signed `pyrevit` and `pyrevit-cli` `.nupkg` files from that release and runs `dotnet run -- choco` under **`production`** to push them to the Chocolatey community feed. Can also be dispatched with a release tag to push again. |
 | **`pyRevit Revit integration tests`** | [`revit-integration.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/revit-integration.yml) | Signs `bin/` with a throwaway certificate, launches Revit 2022-2027 by default, and fails if any of them shows the unsigned add-in dialog. Needs a self-hosted runner with Revit; see [Revit integration tests](#revit-integration-tests). |
-| **`pyRevitDocsCI`** | [`docs.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/docs.yml) | Builds the mkdocs site and deploys it to the `gh-pages` branch with `.github/scripts/publish-gh-pages.sh`, which keeps `pr-preview/` intact. Runs on pushes to the `docs` branch that touch `mkdocs.yml`, `docs/`, `pyrevitlib/` or root `*.md` files, on PRs into `master` with the same paths, and on manual dispatch. It does not use the ModularPipelines project. |
+| **`pyRevitDocsCI`** | [`docs.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/docs.yml) | Builds the mkdocs site and publishes one version of it to `gh-pages` with `.github/scripts/publish-gh-pages.sh`. Release tags publish `/X.Y/`, pushes to the `docs` branch republish the release it documents, pushes to `develop` publish `/dev/`, and a manual run publishes any ref. Branch pushes run only when they change a file in the workflow's `paths` filter. See [Versioned docs](#versioned-docs). It does not use the ModularPipelines project. |
 | **`pyRevit Docs Check`** | [`docs-check.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/docs-check.yml) | Runs `mkdocs build --strict` on pull requests that touch `docs/`, `mkdocs.yml`, `pyrevitlib/pyrevit/`, root `*.md` files or `Pipfile.lock`, and fails on any build warning (a docstring griffe cannot parse, a broken link). Read-only; it publishes nothing. |
 | **`pyRevit Docs Preview`**, **`pyRevit Docs Preview Deploy`** | [`docs-preview.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/docs-preview.yml), [`docs-preview-deploy.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/docs-preview-deploy.yml) | Publishes a preview of the docs for pull requests that touch `docs/` or `mkdocs.yml`. See [Docs previews](#docs-previews). |
 | **`issues-manager`**, **`Close inactive issues`** | [`issues-manager.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/issues-manager.yml), [`stale-issues.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/stale-issues.yml) | Issue housekeeping: slash commands and the `needs-more-info` follow-up on comments, and a daily job that marks `needs-more-info` issues stale after 60 days without activity and closes them 14 days later. |
@@ -38,6 +38,12 @@ This split guarantees that:
 - the installer `.exe`/`.msi` themselves are Authenticode-signed,
 - the `.nupkg`'s embedded checksum matches the signed installer users actually download, and
 - the `.nupkg` itself carries a NuGet author signature so Chocolatey clients can verify it.
+
+## Test execution
+
+`ci.yml` installs the pinned testing dependencies from `Pipfile.lock`, runs the unified Python selection before the product build, and runs the unified C# selection afterward. `dev/tests/run_tests.py` discovers suites, validates tags, checks per-module coverage baselines, and produces unique reports under `.test-results/`. Artifacts are uploaded even when a test or coverage gate fails.
+
+Tests using the Revit API or requiring installed/running Revit are excluded from the CI test runner and run locally; see [local Revit tests](testing.md#revit-integration-tests). The self-hosted Revit load check is a separate workflow, described in [Revit integration tests](#revit-integration-tests). Product building does not execute test fixtures; local and CI validation use the same shared test entry point.
 
 ## Docs previews
 
@@ -57,13 +63,34 @@ The preview is served from the official docs domain, so not every pull request i
 
 Changes that only touch `pyrevitlib/` do not trigger a preview, even though the API reference is generated from it.
 
-Production deploys ([`docs.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/docs.yml)) replace everything on `gh-pages` except `pr-preview/`. Do not go back to `mkdocs gh-deploy`: it rewrites the whole branch and deletes every open preview. `docs/robots.txt` keeps search engines out of `/pr-preview/`.
+## Versioned docs
+
+[`docs.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/docs.yml) publishes each minor release to its own folder, and Material's version selector (`extra.version.provider: mike` in `mkdocs.yml`) switches between them:
+
+| Trigger | Publishes |
+|---|---|
+| Release tag `vX.Y.Z…` | `/X.Y/`, built from the tag. Later patches overwrite it. |
+| Push to `docs` | `/X.Y/` of the release in `pyrevitlib/pyrevit/version`, so doc fixes reach the current release without a new tag. |
+| Push to `develop` | `/dev/`. |
+| Manual run | Any `ref`, with an optional `version` override. Use it to backfill older releases, for example `ref: v7.0.1.26312+1155`. Do not go further back than 6.5. |
+
+Branch pushes run only when they change a file matched by the `paths` filter of `docs.yml`: `docs/`, `mkdocs.yml`, `pyrevitlib/`, root `*.md` files, `pyRevitfile`, the CLI and runtime sources some pages are generated from, and the docs workflow and scripts. A push that changes nothing else, such as a `Pipfile.lock` update, publishes nothing; run the workflow manually to publish it. GitHub does not apply path filters to tag pushes, so every release tag publishes.
+
+Each `X.Y` folder records the release it was built from in `.release`. A deploy of an older patch than the one already published is skipped, so a slow build of `7.1.0` never replaces `7.1.1`. A skipped deploy fails a branch push or a manual run, so fixes on `docs` that a newer patch tag holds back show up as a failed run; on a tag push it is a warning. An equal release does publish, so build the minor that the `docs` branch documents from `ref: docs`, not from its tag, or the tag's older text replaces the doc fixes. A manual run whose `version` override does not match the release of its `ref` always publishes and keeps the recorded release, so later patch builds are still compared against it.
+
+The build wraps `mkdocs.yml` in a generated config that sets `site_url` to `/latest/`, so every version's canonical link points at the latest docs, and adds the version selector to older tags whose `mkdocs.yml` predates it.
+
+After copying the site, `publish-gh-pages.sh` runs `.github/scripts/docs_versions.py`, which keeps `versions.json` and rebuilds what derives from the highest `X.Y`:
+
+- `latest/`, a copy of that version.
+- A redirect page at the root for every page of `latest/`, so links to the old unversioned site (`/get-started/`) and `/` keep working.
+- `404.html`, `robots.txt` (keeps search engines out of `/dev/` and `/pr-preview/`), and `llms.txt` with its links pointing at `/latest/`.
+
+`docs/llms.txt` links to the unversioned site, so on every deploy the script also rewrites the `llms.txt` of each version folder to link into that folder: `/7.0/llms.txt` links to `/7.0/` pages, and the copies in `latest/` and at the root link to `/latest/`.
+
+Anything else at the root of `gh-pages` is deleted on every deploy; version folders, `pr-preview/` and `CNAME` are kept. Do not go back to `mkdocs gh-deploy`: it rewrites the whole branch and deletes every version and open preview.
 
 ## Revit integration tests
-
-!!! warning "Existing workflow differs from testing policy"
-
-    The [repository testing policy](testing.md#repository-testing-policy) requires every test using the Revit API or requiring installed/running Revit to run locally outside CI. All other first-party automated suites must be discovered and run in CI. The workflow described below still launches Revit on pushes to `develop`; moving Revit testing entirely out of CI is pending implementation. This section records current wiring, not the target policy.
 
 GitHub-hosted runners cannot run Revit, so [`revit-integration.yml`](https://github.com/pyrevitlabs/pyRevit/blob/develop/.github/workflows/revit-integration.yml) targets a self-hosted runner labelled `self-hosted, windows, revit`. It answers one question the unit tests cannot: **does Revit load the build without the unsigned add-in dialog?**
 
@@ -103,12 +130,12 @@ Result of running the job on a Windows 11 host with Revit 2021-2027 installed, u
 
 `ci.yml` runs when changes touch build-related paths:
 
-- `.github/workflows/`, `build/`, `dev/`, `extensions/`, `pyrevitlib/`, `release/`, `site-packages/`
+- `.github/workflows/`, `build/`, `dev/`, `extensions/`, `pyrevitlib/`, `release/`, `site-packages/`, and root `Pipfile`, `Pipfile.lock`, `pyproject.toml`, `conftest.py`
 
 It is triggered by:
 
-- **Push** to `develop`, `master`, or any `v*` tag (with the path filter above).
-- **Pull request** (`opened`, `reopened`, `synchronize`) targeting `develop` or `master` (with the path filter).
+- **Push** to `develop`, `master`, a `release/**` branch, or any `v*` tag (with the path filter above).
+- **Pull request** (`opened`, `reopened`, `synchronize`) targeting any branch, including a stacked PR's parent branch (with the path filter).
 - **`workflow_dispatch`** for manual runs.
 
 Doc-only or other out-of-scope changes skip CI entirely.
@@ -119,7 +146,7 @@ Doc-only or other out-of-scope changes skip CI entirely.
 
 !!! warning "Anything the `build` job runs must be inside the filter"
 
-    The filter decides whether a change is verified at all. The host-free suites live under `dev/scripts`, which the filter covers. A suite outside the filter could be broken or deleted without triggering a run, and on a `v*` tag a missing CI run also blocks `release.yml`, since it polls for that CI run. When adding a step to the `build` job, add its inputs to both `paths:` lists in the same change.
+    The filter decides whether a change is verified at all. Shared test infrastructure and Python suites live under `dev/tests`, covered by `dev/**`. Add every new CI entry point and configuration input to both `paths:` lists. Missing inputs can leave changes unverified or block `release.yml`, which waits for the CI run.
 
 ### Official repository vs forks
 
@@ -320,8 +347,8 @@ CI and local product builds invoke the ModularPipelines project from [`build/`](
 |---------|----------------|
 | `dotnet run -- ci` (in `build/`) | Validate the environment, stamp configured metadata, build products, and stage CI outputs. |
 | `dotnet test tests/Build.Tests.csproj` | Build-project unit tests (also run in CI) |
-| `python -m unittest discover -s dev/scripts -p 'test_standalone_*.py'` | Host-free CPython suites for `pyrevitlib` modules (also run in CI, and as `pipenv run test-standalone`). They live in `dev/scripts` because every test in `pyrevitlib/pyrevit/unittests/` imports `pyrevit` and needs a Revit host, so a suite that gates CI cannot live beside the code it covers. Same reason for the load-by-path at the top of each file. |
-| `python dev/scripts/check_revit_api_compat.py --baseline` | Revit API version-compatibility lint of `pyRevitTools.extension` and `pyrevitlib`. Run by `dotnet run -- ci` (`CheckRevitApiCompatModule`), and as `pipenv run check-revit-api`. Fails only on findings missing from the committed baseline. The module uses the first `python`, `python3` or `py` on `PATH` that is 3.10 or newer, so `ci.yml` has no Python setup step for it. See [Revit API compatibility lint](revit-api-compat.md). |
+| `python dev/tests/run_tests.py` | Shared API-free C#/Python discovery, reports, and per-module coverage gates; CI uses the same language selections. |
+| `python dev/checks/check_revit_api_compat.py --baseline` | Revit API version-compatibility lint of `pyRevitTools.extension` and `pyrevitlib`. Run by `dotnet run -- ci` (`CheckRevitApiCompatModule`), and as `pipenv run check-revit-api`. Fails only on findings missing from the committed baseline. The module uses the first `python`, `python3` or `py` on `PATH` that is 3.10 or newer; in CI, that is the Python 3.14 set up by `ci.yml`. See [Revit API compatibility lint](revit-api-compat.md). |
 | `dotnet run -- pack sign` | WIP/release pack path after artifact restore |
 | `dotnet run -- publish` | Draft GitHub release |
 | `dotnet run -- choco` | Push the `.nupkg` files in `dist/` to Chocolatey (needs `Publish__ChocoToken`) |

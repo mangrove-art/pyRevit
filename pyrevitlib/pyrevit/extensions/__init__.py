@@ -125,6 +125,7 @@ MDATA_BACKGROUND_PANEL_KEY = "panel"
 MDATA_BACKGROUND_TITLE_KEY = "title"
 MDATA_BACKGROUND_SLIDEOUT_KEY = "slideout"
 MDATA_HIGHLIGHT_KEY = "highlight"
+MDATA_SHORTCUTS_KEY = "shortcuts"
 MDATA_HIGHLIGHT_TYPE_NEW = "new"
 MDATA_HIGHLIGHT_TYPE_UPDATED = "updated"
 MDATA_COLLAPSED_KEY = "collapsed"
@@ -170,6 +171,7 @@ CONTENT_BUTTON_POSTFIX = ".content"
 URL_BUTTON_POSTFIX = ".urlbutton"
 COMBOBOX_POSTFIX = ".combobox"
 CHECKBOX_POSTFIX = ".checkbox"
+CONTEXT_MENU_POSTFIX = ".contextmenu"
 
 # known bundle sub-directories
 COMP_LIBRARY_DIR_NAME = "lib"
@@ -215,25 +217,6 @@ def get_declared_engine_value(metadata):
 def get_declared_engine_type(metadata):
     """Return the string engine type an extension manifest declares, trimmed."""
     return _engine_type_of(get_declared_engine_value(metadata))
-
-
-def get_bundle_engine_type(metadata):
-    """Return the ``engine.type`` of a bundle's metadata, if any, trimmed.
-
-    Unlike an extension manifest, a bundle declares its engine only through
-    the ``engine:`` mapping; a scalar ``engine:`` is ignored, as the C#
-    ``BundleParser`` ignores it. Mapping keys match case-insensitively and
-    ignoring padding, as ``BundleParser`` normalizes them.
-    """
-    if not isinstance(metadata, dict):
-        return None
-    engine_meta = metadata.get(MDATA_ENGINE)
-    if not isinstance(engine_meta, dict):
-        return None
-    for key, value in engine_meta.items():
-        if hasattr(key, "strip") and key.strip().lower() == MDATA_ENGINE_TYPE:
-            return _engine_type_of(value)
-    return None
 
 
 def first_line_selects_cpython(first_line):

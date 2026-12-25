@@ -82,6 +82,9 @@ Use the locale codes below for the various languages
 | فارسی / Farsi | farsi,persian,fa |
 | العربیه / Arabic | arabic,ar |
 | Українська / Ukrainian | ukrainian,uk |
+| Tiếng Việt / Vietnamese | vietnamese,vi |
+
+pyRevit uses the language set in **pyRevit Settings > UI / UX > Region Settings > Select UI Language** when one is set, and otherwise the Revit language. Some languages in this table, such as Vietnamese, are not Revit languages: users see those translations only after they select the language in pyRevit Settings.
 
 #### Context Directives
 
@@ -116,6 +119,62 @@ layout:
   - PushButton B
   - PullDown A
 ```
+
+### Keyboard Shortcuts
+
+The bundle file can assign Revit keyboard shortcuts to a button. pyRevit registers them each time it loads, so users don't have to set them up in Revit's **Keyboard Shortcuts** dialog.
+
+```yaml
+# a single shortcut
+shortcuts: ZQ
+
+# or a list of shortcuts
+shortcuts:
+  - ZQ
+  - Ctrl+Shift+K
+```
+
+Shortcuts work on push, smart, invoke, URL and link buttons, including those inside a pulldown, split button or stack. Other bundle types ignore the key.
+
+Write each shortcut the way Revit's Keyboard Shortcuts dialog shows it: a key sequence such as `ZQ`, or a combination such as `Ctrl+Shift+K`. Letter case does not matter, so `zq` and `ZQ` are the same shortcut.
+
+When pyRevit registers the shortcuts:
+
+- A shortcut Revit rejects as invalid is skipped, and a warning is written to the pyRevit log.
+- A shortcut already assigned to another command, including Revit's own commands such as `WA` for Wall, is never overridden. It is skipped with a warning. Pick a free one in the Keyboard Shortcuts dialog.
+- When two bundles ask for the same shortcut, the first button loaded gets it and the other is skipped with a warning.
+- Shortcuts the user assigned to the same command in Revit are kept; the bundle's shortcut is added next to them.
+
+Shortcuts from the bundle file apply to the current session and are not written to Revit's `KeyboardShortcuts.xml`. This has a few consequences:
+
+- Removing a shortcut from the bundle file removes it on the next start.
+- If the user clears a bundle shortcut in Revit without saving, it comes back on the next load.
+- Once the user saves the Keyboard Shortcuts dialog, Revit stores every current assignment, including the bundle's, in its own file. From then on the shortcut stays even if it is removed from the bundle file; remove it in the Keyboard Shortcuts dialog as well.
+
+### Right-Click Menu
+
+!!! note "Revit 2025 or newer"
+
+    Older Revit versions do not let add-ins extend the right-click menu. pyRevit ignores the key there.
+
+The bundle file can also add a ribbon button to the menu that opens on a right-click in the drawing area or the Project Browser. The button stays on the ribbon as well.
+
+```yaml
+# in a flyout named after the button's tab
+context_menu: true
+
+# or in a flyout with this name
+context_menu: Selection Tools
+```
+
+`context_menu` works on push, URL and invoke buttons, including those inside a pulldown, split button or stack. Other bundle types ignore it and log a warning. A value YAML reads as a boolean, such as `yes` or `off`, turns the item on or off, and `null` or `~` leaves it off; put such a value in quotes to use it as a flyout name.
+
+- A button gets a menu item only when the ribbon shows it, so the `layout`, `is_beta` and Revit version rules of its own bundle and of every bundle above it apply.
+- Items follow the order of the extension's own layouts. A panel that the ribbon moves next to a native Revit panel or another extension's panel keeps its original place in the menu. Flagged buttons inside a pulldown or split button are listed directly in the flyout, not in a submenu.
+- A flyout name shared with a [`.contextmenu` bundle](ui-bundles.md#context-menu-ui-bundle) adds the buttons to that flyout, after a separator. Flyouts are shared across extensions too.
+- The button's [`context`](context.md) hides the item when it does not match, instead of greying it out.
+
+The [limitations of context menus](ui-bundles.md#revit-limitations) apply. To group or order menu items independently of the ribbon, use a `.contextmenu` bundle instead.
 
 ### Bundle Environment Configs
 
